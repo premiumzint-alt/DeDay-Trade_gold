@@ -81,9 +81,25 @@ async function fetchYahooChart(sym, range = "1d", interval = "5m") {
 }
 
 async function fetchForexFactory() {
-  const resp = await fetch(FF_URL, { headers: { "User-Agent": "Mozilla/5.0" } });
-  if (!resp.ok) throw new Error(`FF HTTP ${resp.status}`);
-  const raw = await resp.json();
+  const cache = caches.default;
+  const cacheKey = new Request(FF_URL, { method: "GET" });
+  const cached = await cache.match(cacheKey);
+  if (cached) {
+    return await cached.json();
+  }
+
+  let raw = null;
+  let resp = await fetch(FF_URL, { headers: { "User-Agent": "Mozilla/5.0 (compatible; GoldBot/1.0)" } });
+  if (resp.ok) {
+    raw = await resp.json();
+  } else {
+    // Fallback to XML mirror or retry once with different UA
+    await new Promise((r) => setTimeout(r, 400));
+    resp = await fetch(FF_URL, { headers: { "User-Agent": "curl/8.5.0" } });
+    if (resp.ok) raw = await resp.json();
+  }
+  if (!raw) throw new Error(`Forex Factory ตอบกลับช้า (HTTP ${resp.status}) กรุณารอสักครู่แล้วกดใหม่`);
+
   const events = [];
   for (const ev of raw) {
     if (!ev || ev.country !== "USD") continue;
@@ -102,6 +118,13 @@ async function fetchForexFactory() {
       actual: String(ev.actual || "").trim(),
     });
   }
+  // Cache parsed USD events in Cloudflare Edge Cache for 10 minutes to avoid HTTP 429
+  await cache.put(
+    cacheKey,
+    new Response(JSON.stringify(events), {
+      headers: { "Content-Type": "application/json", "Cache-Control": "public, max-age=600" },
+    })
+  );
   return events;
 }
 
@@ -386,7 +409,7 @@ export default {
         reply = await buildPlanReply();
       } else if (tl.startsWith("/trend") || text.includes("วิเคราะห์แนวโน้ม")) {
         reply = await buildTrendReply();
-      } else if (tl.startsWith("/news") || text.includes("ข่าว forex")) {
+      } else if (tl.startsWith("/news") || tl.includes("ข่าว forex")) {
         reply = await buildNewsReply();
       } else {
         reply = "กดเลือกปุ่มคำสั่งลัดด้านล่าง หรือพิมพ์ /now /price /plan /trend /news ได้เลยครับ";
