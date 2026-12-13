@@ -344,23 +344,28 @@ def handle_text(token, chat_id, text):
 
 
 def main():
+    import argparse
+    ap = argparse.ArgumentParser(description="Telegram Shortcut Bot")
+    ap.add_argument("--once", action="store_true", help="Process pending updates once and exit (for GitHub Actions)")
+    args = ap.parse_args()
+
     token, allowed_chat_id = gm.load_telegram_config()
     if not token or not allowed_chat_id:
         print("telegram_bot.py: missing telegram_bot_token or telegram_chat_id", file=sys.stderr)
         return 1
 
-    try:
-        tg_call(token, "setMyCommands", {"commands": COMMANDS}, timeout=15)
-    except Exception as e:
-        print(f"setMyCommands warning: {e}", file=sys.stderr)
-
-    # Refresh keyboard on user's screen
-    gm.notify_telegram(handle_text(token, allowed_chat_id, "/start"))
+    if not args.once:
+        try:
+            tg_call(token, "setMyCommands", {"commands": COMMANDS}, timeout=15)
+        except Exception as e:
+            print(f"setMyCommands warning: {e}", file=sys.stderr)
+        # Refresh keyboard on user's screen
+        gm.notify_telegram(handle_text(token, allowed_chat_id, "/start"))
 
     offset = None
     while True:
         try:
-            params = {"timeout": 30, "allowed_updates": ["message"]}
+            params = {"timeout": 0 if args.once else 30, "allowed_updates": ["message"]}
             if offset is not None:
                 params["offset"] = offset
             res = tg_call(token, "getUpdates", params, timeout=40)
@@ -376,10 +381,16 @@ def main():
                 reply = handle_text(token, chat_id, text)
                 if reply:
                     gm.notify_telegram(reply)
+            if args.once:
+                if offset is not None:
+                    tg_call(token, "getUpdates", {"offset": offset, "timeout": 0}, timeout=15)
+                break
         except KeyboardInterrupt:
             break
         except Exception as e:
             print(f"poll error: {e}", file=sys.stderr)
+            if args.once:
+                break
             time.sleep(3)
     return 0
 
