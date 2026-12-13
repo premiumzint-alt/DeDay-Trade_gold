@@ -1,0 +1,6 @@
+# Runtime state & secrets (NEVER commit Telegram bot token or personal config)
+trader/
+__pycache__/
+*.py[cod]
+*.log
+.DS_Store
