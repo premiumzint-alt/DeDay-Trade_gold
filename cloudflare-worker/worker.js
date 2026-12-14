@@ -22,6 +22,7 @@ const SHORTCUT_KEYBOARD = {
 };
 
 const FF_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json";
+const FF_MIRROR_URL = "https://raw.githubusercontent.com/premiumzint-alt/DeDay-Trade_gold/main/data/ff_calendar.json";
 const FF_PRIORITY_RE = /\bcpi\b|non[- ]?farm|unemployment\s+rate/i;
 
 function esc(s) {
@@ -93,12 +94,11 @@ async function fetchForexFactory() {
   if (resp.ok) {
     raw = await resp.json();
   } else {
-    // Fallback to XML mirror or retry once with different UA
-    await new Promise((r) => setTimeout(r, 400));
-    resp = await fetch(FF_URL, { headers: { "User-Agent": "curl/8.5.0" } });
+    // Fallback to GitHub-synced Forex Factory mirror (never 429s from Cloudflare)
+    resp = await fetch(FF_MIRROR_URL, { headers: { "User-Agent": "GoldBot/1.0" } });
     if (resp.ok) raw = await resp.json();
   }
-  if (!raw) throw new Error(`Forex Factory ตอบกลับช้า (HTTP ${resp.status}) กรุณารอสักครู่แล้วกดใหม่`);
+  if (!raw) throw new Error(`ไม่สามารถดึงข่าว Forex Factory ได้ (HTTP ${resp.status})`);
 
   const events = [];
   for (const ev of raw) {
