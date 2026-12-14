@@ -23,7 +23,15 @@ const SHORTCUT_KEYBOARD = {
 
 const FF_URL = "https://nfs.faireconomy.media/ff_calendar_thisweek.json";
 const FF_MIRROR_URL = "https://raw.githubusercontent.com/premiumzint-alt/DeDay-Trade_gold/main/data/ff_calendar.json";
+const XAU_SPOT_URL = "https://api.gold-api.com/price/XAU";
 const FF_PRIORITY_RE = /\bcpi\b|non[- ]?farm|unemployment\s+rate/i;
+
+async function fetchXauSpot() {
+  const resp = await fetch(XAU_SPOT_URL, { headers: { "User-Agent": "Mozilla/5.0" } });
+  if (!resp.ok) throw new Error(`XAU Spot HTTP ${resp.status}`);
+  const d = await resp.json();
+  return { sym: "XAU/USD", price: Number(d.price), updatedAt: d.updatedAtReadable || "" };
+}
 
 function esc(s) {
   return String(s ?? "")
@@ -183,8 +191,14 @@ function wilderRsi(closes, period = 14) {
 }
 
 async function buildPriceReply() {
-  const list = await Promise.all(GOLD_SYMBOLS.map(([s]) => fetchYahooChart(s, "1d", "5m").catch(() => null)));
+  const [spot, ...list] = await Promise.all([
+    fetchXauSpot().catch(() => null),
+    ...GOLD_SYMBOLS.map(([s]) => fetchYahooChart(s, "1d", "5m").catch(() => null)),
+  ]);
   const lines = [`<b>💰 ราคาทองคำล่าสุด (ละเอียด)</b>  <i>(${thNowStr()})</i>`];
+  if (spot && spot.price) {
+    lines.push(`\n• <b>XAU/USD</b> — Spot Gold (ตรงกับกราฟ TradingView/MT4/MT5)\n  ราคา: <b>${fmtUsd(spot.price)}</b>  <i>(${esc(spot.updatedAt || "real-time")})</i>`);
+  }
   GOLD_SYMBOLS.forEach(([s, label], i) => {
     const q = list[i];
     if (!q || q.price == null) return;
@@ -205,12 +219,23 @@ async function buildPriceReply() {
 }
 
 async function buildPlanReply() {
-  const [gcf, gld] = await Promise.all([
+  const [spot, gcf, gld] = await Promise.all([
+    fetchXauSpot().catch(() => null),
     fetchYahooChart("GC=F", "5d", "5m").catch(() => null),
     fetchYahooChart("GLD", "5d", "5m").catch(() => null),
   ]);
   const lines = [`<b>🎯 แผนหาจุดเข้า-ออกทองคำ (Entry / SL / TP)</b>  <i>(${thNowStr()})</i>`];
-  for (const [sym, data] of [["GC=F", gcf], ["GLD", gld]]) {
+
+  const items = [];
+  if (spot && spot.price && gcf && gcf.bars.length && gcf.price) {
+    const basis = spot.price - gcf.price;
+    const spotBars = gcf.bars.map((b) => ({ o: b.o + basis, h: b.h + basis, l: b.l + basis, c: b.c + basis }));
+    items.push(["XAU/USD (Spot ตรงกราฟ)", { price: spot.price, bars: spotBars }]);
+  }
+  items.push(["GC=F (Futures)", gcf]);
+  items.push(["GLD (ETF)", gld]);
+
+  for (const [sym, data] of items) {
     if (!data || !data.bars.length) {
       lines.push(`\n• <b>${sym}:</b> ยังไม่มีข้อมูลแท่งเทียน 5 นาที`);
       continue;
@@ -332,12 +357,16 @@ async function buildNewsReply() {
 }
 
 async function buildNowReply() {
-  const [gcf, gld, events] = await Promise.all([
+  const [spot, gcf, gld, events] = await Promise.all([
+    fetchXauSpot().catch(() => null),
     fetchYahooChart("GC=F", "1d", "5m").catch(() => null),
     fetchYahooChart("GLD", "1d", "5m").catch(() => null),
     fetchForexFactory().catch(() => []),
   ]);
   const lines = [`<b>🪙 สรุปตลาดทองคำตอนนี้</b>  <i>(${thNowStr()})</i>`, "\n<b>💰 ราคาล่าสุด</b>"];
+  if (spot && spot.price) {
+    lines.push(`• <b>XAU/USD (Spot):</b> <b>${fmtUsd(spot.price)}</b>`);
+  }
   for (const [sym, q] of [["GC=F", gcf], ["GLD", gld]]) {
     if (!q || q.price == null) continue;
     const pct = q.prev ? 100 * (q.price / q.prev - 1) : 0;
