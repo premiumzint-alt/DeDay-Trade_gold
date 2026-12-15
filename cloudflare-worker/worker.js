@@ -202,20 +202,34 @@ function thTitle(title) {
 async function translateToTh(text) {
   if (!text) return "";
   const cache = caches.default;
-  const key = new Request(`https://tr-cache.local/${encodeURIComponent(text)}`);
+  const key = new Request(`https://tr-cache-v2.local/${encodeURIComponent(text)}`);
   const hit = await cache.match(key);
   if (hit) return await hit.text();
+  let out = "";
   try {
     const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=th&dt=t&q=${encodeURIComponent(text)}`;
     const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
-    if (!r.ok) return text;
-    const data = await r.json();
-    const out = (data?.[0] || []).map((seg) => seg?.[0] || "").join("").trim() || text;
-    await cache.put(key, new Response(out, { headers: { "Cache-Control": "public, max-age=86400" } }));
-    return out;
-  } catch {
-    return text;
+    if (r.ok) {
+      const data = await r.json();
+      out = (data?.[0] || []).map((seg) => seg?.[0] || "").join("").trim();
+    }
+  } catch {}
+  if (!out || out === text) {
+    try {
+      const mmUrl = `https://api.mymemory.translated.net/get?q=${encodeURIComponent(text)}&langpair=en|th`;
+      const r2 = await fetch(mmUrl, { headers: { "User-Agent": "Mozilla/5.0" } });
+      if (r2.ok) {
+        const d2 = await r2.json();
+        const t2 = String(d2?.responseData?.translatedText || "").trim();
+        if (t2 && t2 !== text) out = t2;
+      }
+    } catch {}
   }
+  const finalOut = out || text;
+  if (finalOut !== text) {
+    await cache.put(key, new Response(finalOut, { headers: { "Cache-Control": "public, max-age=86400" } }));
+  }
+  return finalOut;
 }
 
 function classifyTrend(last, fastMa, slowMa, rsi) {
@@ -480,7 +494,8 @@ async function buildNowReply() {
     lines.push("\n<b>📰 ข่าวสำคัญ Forex Factory ถัดไป</b>");
     for (const ev of upcoming) {
       const badge = ev.priority ? "🔴" : "🟠";
-      lines.push(`${badge} <b>${esc(ev.title)}</b> (${thTimeOf(ev.date)} น.) — คาด ${esc(ev.forecast || "-")}`);
+      const tTitle = thTitle(ev.title) !== ev.title ? thTitle(ev.title) : await translateToTh(ev.title);
+      lines.push(`${badge} <b>${esc(tTitle)}</b> (${thTimeOf(ev.date)} น.) — คาด ${esc(ev.forecast || "-")}`);
     }
   }
   lines.push("\n<i>กดปุ่มด้านล่างเพื่อดูรายละเอียดเฉพาะด้านได้ทันทีครับ</i>");
