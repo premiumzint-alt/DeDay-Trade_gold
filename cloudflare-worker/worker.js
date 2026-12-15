@@ -172,6 +172,45 @@ function explainImpact(ev) {
   return "ข่าวกล่องแดง → ระวังผันผวนแรงช่วงประกาศ";
 }
 
+function calcEma(values, period) {
+  if (!values.length) return null;
+  const k = 2 / (period + 1);
+  let ema = values[0];
+  for (let i = 1; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+  }
+  return ema;
+}
+
+function classifyTrend(last, fastMa, slowMa, rsi) {
+  if (last > fastMa && (slowMa == null || fastMa >= slowMa) && (rsi == null || rsi >= 50)) {
+    return "ขาขึ้น (Uptrend) 📈🟢";
+  }
+  if (last < fastMa && (slowMa == null || fastMa <= slowMa) && (rsi == null || rsi < 50)) {
+    return "ขาลง (Downtrend) 📉🔴";
+  }
+  return "ไซด์เวย์ / พักตัว (Sideways) ↔️🟡";
+}
+
+async function fetchYahooGoldRss() {
+  const url = "https://feeds.finance.yahoo.com/rss/2.0/headline?s=GC=F,GLD&region=US&lang=en-US";
+  const resp = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+  if (!resp.ok) return [];
+  const xml = await resp.text();
+  const items = [];
+  const itemRe = /<item>([\s\S]*?)<\/item>/gi;
+  let m;
+  while ((m = itemRe.exec(xml)) !== null) {
+    const block = m[1];
+    const title = (block.match(/<title>([\s\S]*?)<\/title>/i)?.[1] || "").replace(/<!\[CDATA\[|\]\]>/g, "").trim();
+    const link = (block.match(/<link>([\s\S]*?)<\/link>/i)?.[1] || "").trim();
+    const pub = (block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i)?.[1] || "").trim();
+    const ms = pub ? Date.parse(pub) : NaN;
+    if (title) items.push({ title, link, pub, ms });
+  }
+  return items;
+}
+
 function wilderRsi(closes, period = 14) {
   if (closes.length <= period) return null;
   let gain = 0, loss = 0;
@@ -277,12 +316,15 @@ async function buildPlanReply() {
 }
 
 async function buildTrendReply() {
-  const [gldDaily, gcf5m, gld5m] = await Promise.all([
+  const [spot, gldDaily, gcf5m, gld5m] = await Promise.all([
+    fetchXauSpot().catch(() => null),
     fetchYahooChart("GLD", "3mo", "1d").catch(() => null),
     fetchYahooChart("GC=F", "5d", "5m").catch(() => null),
     fetchYahooChart("GLD", "5d", "5m").catch(() => null),
   ]);
-  const lines = [`<b>📈 วิเคราะห์แนวโน้มทองคำ (เชิงเทคนิค)</b>  <i>(${thNowStr()})</i>`, "\n<b>1) ภาพรวมกราฟ Day (GLD)</b>"];
+
+  let dayVerdict = "ไม่สามารถประเมินได้";
+  let dayDetail = "• ไม่สามารถคำนวณกราฟ Day ได้";
   if (gldDaily && gldDaily.bars.length >= 22) {
     const closes = gldDaily.bars.map((b) => b.c);
     const last = closes[closes.length - 1];
@@ -291,24 +333,48 @@ async function buildTrendReply() {
     const prevMa20 = closes.slice(-21, -1).reduce((a, b) => a + b, 0) / 20;
     const high20 = Math.max(...closes.slice(-21, -1));
     const rsi = wilderRsi(closes, 14);
+    dayVerdict = classifyTrend(last, ma20, null, rsi);
     const setups = [];
     if (last > high20) setups.push("ทะลุ High 20 วัน");
     if (prev <= prevMa20 && last > ma20) setups.push("กลับมายืนเหนือเส้น MA20");
     else if (last > ma20) setups.push("ยืนเหนือเส้น MA20");
-    if (rsi !== null && rsi < 30) setups.push("Oversold (RSI < 30)");
-    lines.push(`• <b>GLD</b> (${fmtUsd(last)}): ${setups.length ? setups.join(", ") : "แกว่งตัวในกรอบ"} | RSI <b>${rsi ? rsi.toFixed(1) : "-"}</b>`);
-    lines.push(`• <b>เส้น MA20:</b> ${fmtUsd(ma20)} (${last >= ma20 ? "ราคาอยู่เหนือเส้น — โมเมนตัมบวก 🟢" : "ราคาอยู่ใต้เส้น — ระวังแรงขาย 🔴"})`);
-  } else {
-    lines.push("• ไม่สามารถคำนวณกราฟ Day ได้");
+    else setups.push("อยู่ใต้เส้น MA20");
+    if (rsi !== null && rsi < 30) setups.push("Oversold");
+    if (rsi !== null && rsi > 70) setups.push("Overbought");
+    dayDetail =
+      `• <b>GLD</b> (${fmtUsd(last)}): ${setups.join(", ")} | RSI <b>${rsi ? rsi.toFixed(1) : "-"}</b>\n` +
+      `• <b>เส้น MA20:</b> ${fmtUsd(ma20)}`;
   }
-  lines.push("\n<b>2) กรอบระยะสั้น 3 ชม. (5 นาที)</b>");
+
+  let shortVerdict = "ไม่มีข้อมูล 5 นาที";
+  const shortLines = [];
+  if (gcf5m && gcf5m.bars.length >= 50) {
+    const c5 = gcf5m.bars.map((b) => b.c);
+    const ema20 = calcEma(c5.slice(-60), 20);
+    const ema50 = calcEma(c5.slice(-100), 50);
+    const rsi5 = wilderRsi(c5.slice(-40), 14);
+    shortVerdict = classifyTrend(c5[c5.length - 1], ema20, ema50, rsi5);
+  }
+  const basis = spot && spot.price && gcf5m && gcf5m.price ? spot.price - gcf5m.price : null;
+  if (basis !== null && gcf5m && gcf5m.bars.length) {
+    const rec = gcf5m.bars.slice(-36);
+    const hi = Math.max(...rec.map((b) => b.h)) + basis;
+    const lo = Math.min(...rec.map((b) => b.l)) + basis;
+    shortLines.push(`• <b>XAU/USD (Spot)</b> (${fmtUsd(spot.price)}): รับ <b>${fmtUsd(lo)}</b> | ต้าน <b>${fmtUsd(hi)}</b>`);
+  }
   for (const [sym, d] of [["GC=F", gcf5m], ["GLD", gld5m]]) {
     if (!d || !d.bars.length) continue;
     const rec = d.bars.slice(-36);
     const hi = Math.max(...rec.map((b) => b.h)), lo = Math.min(...rec.map((b) => b.l));
-    lines.push(`• <b>${sym}</b> (${fmtUsd(d.price)}): แนวรับ <b>${fmtUsd(lo)}</b> | แนวต้าน <b>${fmtUsd(hi)}</b>`);
+    shortLines.push(`• <b>${sym}</b> (${fmtUsd(d.price)}): รับ <b>${fmtUsd(lo)}</b> | ต้าน <b>${fmtUsd(hi)}</b>`);
   }
-  return lines.join("\n");
+
+  return [
+    `<b>📈 วิเคราะห์แนวโน้มทองคำ</b>  <i>(${thNowStr()})</i>`,
+    `\n<b>🧭 สรุปทิศทาง:</b>\n• <b>ภาพรวม Day:</b> ${dayVerdict}\n• <b>ระยะสั้น (5 นาที):</b> ${shortVerdict}`,
+    `\n<b>1) รายละเอียดกราฟ Day</b>\n${dayDetail}`,
+    `\n<b>2) กรอบแนวรับ-แนวต้าน 3 ชม. ล่าสุด</b>\n${shortLines.join("\n") || "• ไม่มีข้อมูล"}`,
+  ].join("\n");
 }
 
 async function buildNewsReply() {
@@ -456,10 +522,12 @@ export default {
     if (!chatId || !env.TELEGRAM_BOT_TOKEN) return;
 
     const nowMs = Date.now();
-    const [events, gcf, gld] = await Promise.all([
+    const cache = caches.default;
+    const [events, gcf, gld, rssItems] = await Promise.all([
       fetchForexFactory().catch(() => []),
       fetchYahooChart("GC=F", "1d", "5m").catch(() => null),
       fetchYahooChart("GLD", "1d", "5m").catch(() => null),
+      fetchYahooGoldRss().catch(() => []),
     ]);
 
     const alerts = [];
@@ -468,18 +536,40 @@ export default {
       const diffMin = (ev.ms - nowMs) / 60000;
       const badge = ev.priority ? "🔴" : "🟠";
       if (diffMin > 0 && diffMin <= 16) {
-        alerts.push(
-          `${badge} <b>เตือนข่าวในอีก ${Math.round(diffMin)} นาที:</b> ${esc(ev.title)}\n` +
-          `   คาดการณ์: ${esc(ev.forecast || "-")} | เดิม: ${esc(ev.previous || "-")}`
-        );
-      } else if (ev.actual && diffMin <= 0 && diffMin >= -16) {
-        alerts.push(
-          `${badge} <b>ตัวเลขออกแล้ว:</b> ${esc(ev.title)}\n` +
-          `   จริง: <b>${esc(ev.actual)}</b> | คาด: ${esc(ev.forecast || "-")} | เดิม: ${esc(ev.previous || "-")}\n` +
-          `   💡 ${esc(explainImpact(ev))}`
-        );
+        const key = new Request(`https://dedup.local/ff-pre/${encodeURIComponent(ev.date + ev.title)}`);
+        if (!(await cache.match(key))) {
+          await cache.put(key, new Response("1", { headers: { "Cache-Control": "public, max-age=3600" } }));
+          alerts.push(
+            `${badge} <b>เตือนข่าวในอีก ${Math.round(diffMin)} นาที:</b> ${esc(ev.title)}\n` +
+            `   คาดการณ์: ${esc(ev.forecast || "-")} | เดิม: ${esc(ev.previous || "-")}`
+          );
+        }
+      } else if (ev.actual && diffMin <= 0 && diffMin >= -30) {
+        const key = new Request(`https://dedup.local/ff-act/${encodeURIComponent(ev.date + ev.title + ev.actual)}`);
+        if (!(await cache.match(key))) {
+          await cache.put(key, new Response("1", { headers: { "Cache-Control": "public, max-age=86400" } }));
+          alerts.push(
+            `${badge} <b>ตัวเลขออกแล้ว:</b> ${esc(ev.title)}\n` +
+            `   จริง: <b>${esc(ev.actual)}</b> | คาด: ${esc(ev.forecast || "-")} | เดิม: ${esc(ev.previous || "-")}\n` +
+            `   💡 ${esc(explainImpact(ev))}`
+          );
+        }
       }
     }
+
+    // Notify automatically when new Gold news headlines are published (within last 20 mins, deduplicated)
+    for (const it of rssItems) {
+      if (Number.isNaN(it.ms)) continue;
+      const ageMin = (nowMs - it.ms) / 60000;
+      if (ageMin >= 0 && ageMin <= 20) {
+        const key = new Request(`https://dedup.local/rss/${encodeURIComponent(it.title)}`);
+        if (!(await cache.match(key))) {
+          await cache.put(key, new Response("1", { headers: { "Cache-Control": "public, max-age=86400" } }));
+          alerts.push(`🗞️ <b>ข่าวทองคำใหม่อัปเดต:</b> ${esc(it.title)}`);
+        }
+      }
+    }
+
     for (const [sym, q] of [["GC=F", gcf], ["GLD", gld]]) {
       if (!q || !q.price || !q.prev) continue;
       const pct = 100 * (q.price / q.prev - 1);
