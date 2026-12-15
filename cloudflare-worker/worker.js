@@ -182,14 +182,50 @@ function calcEma(values, period) {
   return ema;
 }
 
+function thTitle(title) {
+  const map = {
+    "Core PPI m/m": "ดัชนีราคาผู้ผลิตพื้นฐาน (Core PPI รายเดือน)",
+    "PPI m/m": "ดัชนีราคาผู้ผลิต (PPI รายเดือน)",
+    "Core CPI m/m": "เงินเฟ้อพื้นฐาน (Core CPI รายเดือน)",
+    "Core CPI y/y": "เงินเฟ้อพื้นฐาน (Core CPI รายปี)",
+    "CPI m/m": "เงินเฟ้อผู้บริโภค (CPI รายเดือน)",
+    "CPI y/y": "เงินเฟ้อผู้บริโภค (CPI รายปี)",
+    "Non-Farm Employment Change": "การจ้างงานนอกภาคเกษตร (Non-Farm Payroll)",
+    "Unemployment Rate": "อัตราการว่างงานสหรัฐฯ",
+    "Core Retail Sales m/m": "ยอดค้าปลีกพื้นฐานสหรัฐฯ (รายเดือน)",
+    "Retail Sales m/m": "ยอดค้าปลีกสหรัฐฯ (รายเดือน)",
+    "Unemployment Claims": "ยอดผู้ขอรับสวัสดิการว่างงานสหรัฐฯ",
+  };
+  return map[title] || title;
+}
+
+async function translateToTh(text) {
+  if (!text) return "";
+  const cache = caches.default;
+  const key = new Request(`https://tr-cache.local/${encodeURIComponent(text)}`);
+  const hit = await cache.match(key);
+  if (hit) return await hit.text();
+  try {
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=th&dt=t&q=${encodeURIComponent(text)}`;
+    const r = await fetch(url, { headers: { "User-Agent": "Mozilla/5.0" } });
+    if (!r.ok) return text;
+    const data = await r.json();
+    const out = (data?.[0] || []).map((seg) => seg?.[0] || "").join("").trim() || text;
+    await cache.put(key, new Response(out, { headers: { "Cache-Control": "public, max-age=86400" } }));
+    return out;
+  } catch {
+    return text;
+  }
+}
+
 function classifyTrend(last, fastMa, slowMa, rsi) {
   if (last > fastMa && (slowMa == null || fastMa >= slowMa) && (rsi == null || rsi >= 50)) {
-    return "ขาขึ้น (Uptrend) 📈🟢";
+    return "ขาขึ้น 📈🟢";
   }
   if (last < fastMa && (slowMa == null || fastMa <= slowMa) && (rsi == null || rsi < 50)) {
-    return "ขาลง (Downtrend) 📉🔴";
+    return "ขาลง 📉🔴";
   }
-  return "ไซด์เวย์ / พักตัว (Sideways) ↔️🟡";
+  return "ไซด์เวย์ / พักตัว ↔️🟡";
 }
 
 async function fetchYahooGoldRss() {
@@ -392,7 +428,7 @@ async function buildNewsReply() {
     upcoming.slice(0, 5).forEach((ev, idx) => {
       const badge = ev.priority ? "🔴" : "🟠";
       lines.push(
-        `${badge} <b>${idx + 1}. ${esc(ev.title)}</b> (${thTimeOf(ev.date)} น.)\n` +
+        `${badge} <b>${idx + 1}. ${esc(thTitle(ev.title))}</b> (${thTimeOf(ev.date)} น.)\n` +
         `   คาดการณ์: <b>${esc(ev.forecast || "-")}</b> | ก่อนหน้า: ${esc(ev.previous || "-")}\n` +
         `   ↳ ${esc(describeIndicator(ev.title))}`
       );
@@ -413,7 +449,7 @@ async function buildNewsReply() {
     lines.push("\n<b>📊 สรุปตัวเลขจริงที่ประกาศแล้ว</b>");
     for (const ev of released.slice(-4)) {
       lines.push(
-        `• <b>${esc(ev.title)}</b> (${thTimeOf(ev.date)} น.)\n` +
+        `• <b>${esc(thTitle(ev.title))}</b> (${thTimeOf(ev.date)} น.)\n` +
         `  จริง: <b>${esc(ev.actual)}</b> | คาด: ${esc(ev.forecast || "-")} | เดิม: ${esc(ev.previous || "-")}\n` +
         `  💡 <i>สรุปผล:</i> ${esc(explainImpact(ev))}`
       );
@@ -540,7 +576,7 @@ export default {
         if (!(await cache.match(key))) {
           await cache.put(key, new Response("1", { headers: { "Cache-Control": "public, max-age=3600" } }));
           alerts.push(
-            `${badge} <b>เตือนข่าวในอีก ${Math.round(diffMin)} นาที:</b> ${esc(ev.title)}\n` +
+            `${badge} <b>เตือนข่าวในอีก ${Math.round(diffMin)} นาที:</b> ${esc(thTitle(ev.title))}\n` +
             `   คาดการณ์: ${esc(ev.forecast || "-")} | เดิม: ${esc(ev.previous || "-")}`
           );
         }
@@ -549,7 +585,7 @@ export default {
         if (!(await cache.match(key))) {
           await cache.put(key, new Response("1", { headers: { "Cache-Control": "public, max-age=86400" } }));
           alerts.push(
-            `${badge} <b>ตัวเลขออกแล้ว:</b> ${esc(ev.title)}\n` +
+            `${badge} <b>ตัวเลขออกแล้ว:</b> ${esc(thTitle(ev.title))}\n` +
             `   จริง: <b>${esc(ev.actual)}</b> | คาด: ${esc(ev.forecast || "-")} | เดิม: ${esc(ev.previous || "-")}\n` +
             `   💡 ${esc(explainImpact(ev))}`
           );
@@ -565,7 +601,8 @@ export default {
         const key = new Request(`https://dedup.local/rss/${encodeURIComponent(it.title)}`);
         if (!(await cache.match(key))) {
           await cache.put(key, new Response("1", { headers: { "Cache-Control": "public, max-age=86400" } }));
-          alerts.push(`🗞️ <b>ข่าวทองคำใหม่อัปเดต:</b> ${esc(it.title)}`);
+          const thHead = await translateToTh(it.title);
+          alerts.push(`🗞️ <b>ข่าวทองคำใหม่อัปเดต:</b> ${esc(thHead)}`);
         }
       }
     }
