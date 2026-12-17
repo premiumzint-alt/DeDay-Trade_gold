@@ -574,11 +574,10 @@ export default {
 
     const nowMs = Date.now();
     const cache = caches.default;
-    const [events, gcf, gld, rssItems] = await Promise.all([
+    const [events, gcf, gld] = await Promise.all([
       fetchForexFactory().catch(() => []),
       fetchYahooChart("GC=F", "1d", "5m").catch(() => null),
       fetchYahooChart("GLD", "1d", "5m").catch(() => null),
-      fetchYahooGoldRss().catch(() => []),
     ]);
 
     const alerts = [];
@@ -604,20 +603,6 @@ export default {
             `   จริง: <b>${esc(ev.actual)}</b> | คาด: ${esc(ev.forecast || "-")} | เดิม: ${esc(ev.previous || "-")}\n` +
             `   💡 ${esc(explainImpact(ev))}`
           );
-        }
-      }
-    }
-
-    // Notify automatically when new Gold news headlines are published (within last 20 mins, deduplicated)
-    for (const it of rssItems) {
-      if (Number.isNaN(it.ms)) continue;
-      const ageMin = (nowMs - it.ms) / 60000;
-      if (ageMin >= 0 && ageMin <= 20) {
-        const key = new Request(`https://dedup.local/rss/${encodeURIComponent(it.title)}`);
-        if (!(await cache.match(key))) {
-          await cache.put(key, new Response("1", { headers: { "Cache-Control": "public, max-age=86400" } }));
-          const thHead = await translateToTh(it.title);
-          alerts.push(`🗞️ <b>ข่าวทองคำใหม่อัปเดต:</b> ${esc(thHead)}`);
         }
       }
     }
