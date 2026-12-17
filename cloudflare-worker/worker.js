@@ -574,11 +574,7 @@ export default {
 
     const nowMs = Date.now();
     const cache = caches.default;
-    const [events, gcf, gld] = await Promise.all([
-      fetchForexFactory().catch(() => []),
-      fetchYahooChart("GC=F", "1d", "5m").catch(() => null),
-      fetchYahooChart("GLD", "1d", "5m").catch(() => null),
-    ]);
+    const events = await fetchForexFactory().catch(() => []);
 
     const alerts = [];
     for (const ev of events) {
@@ -607,15 +603,8 @@ export default {
       }
     }
 
-    for (const [sym, q] of [["GC=F", gcf], ["GLD", gld]]) {
-      if (!q || !q.price || !q.prev) continue;
-      const pct = 100 * (q.price / q.prev - 1);
-      if (Math.abs(pct) >= 2.0) {
-        alerts.push(`🚨 <b>${sym} เคลื่อนไหวแรง ${pct >= 0 ? "+" : ""}${pct.toFixed(2)}%</b> — ปัจจุบัน ${fmtUsd(q.price)}`);
-      }
-    }
     if (alerts.length) {
-      await sendTelegram(env, chatId, `<b>⚡ แจ้งเตือนทองคำอัตโนมัติ</b>  <i>(${thNowStr()})</i>\n\n` + alerts.join("\n\n"));
+      await sendTelegram(env, chatId, `<b>⚡ แจ้งเตือนข่าวสำคัญทองคำ</b>  <i>(${thNowStr()})</i>\n\n` + alerts.join("\n\n"));
     }
   },
 };
